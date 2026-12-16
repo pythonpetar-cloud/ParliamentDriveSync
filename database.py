@@ -51,6 +51,17 @@ class Document(Base):
         onupdate=lambda: datetime.now(timezone.utc))
 
 
+class PendingChange(Base):
+    """An uploaded change that has not been emailed yet."""
+    __tablename__ = "pending_changes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str]
+    assembly: Mapped[str]
+    item: Mapped[str]
+    folder_id: Mapped[str]
+    filename: Mapped[str | None]
+
+
 def open_db(url: str = f"sqlite:///{DB_PATH}") -> Session:
     engine = create_engine(url)
     Base.metadata.create_all(engine)

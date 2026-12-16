@@ -11,7 +11,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from api_scraper import ParliamentApi, sanitize_filename
-from database import AgendaItem, Assembly, Document, Setting, open_db
+from database import AgendaItem, Assembly, Document, PendingChange, Setting, open_db
+from notify import NEW_DOCUMENT, NEW_ITEM, UPDATED_DOCUMENT, Mailer, send_pending
 
 HERE = Path(__file__).resolve().parent
 
@@ -37,11 +38,13 @@ def fingerprint(doc: dict) -> str:
 class Syncer:
     """With drive=None nothing is uploaded or recorded, only reported."""
 
-    def __init__(self, portal, db, drive=None, root_name="sednica"):
+    def __init__(self, portal, db, drive=None, root_name="sednica",
+                 queue_changes=False):
         self.portal = portal
         self.db = db
         self.drive = drive
         self.root_name = root_name
+        self.queue_changes = queue_changes
         self.summary = Summary()
         self._verified = set()  # folders confirmed to exist during this run
 
@@ -90,6 +93,8 @@ class Syncer:
                     self.db.add(item)
                     self.db.commit()
                 self._item_folder(assembly, item)
+                self._queue(NEW_ITEM, assembly, item)
+                self.db.commit()
         if self.drive and (item.number, item.title) != (number, title):
             self._rename_item(assembly, item, number, title)
 
@@ -123,12 +128,20 @@ class Syncer:
             self.db.merge(Document(
                 agenda_item_id=item_id, id=doc["id"], filename=filename,
                 fingerprint=fingerprint(doc), drive_file_id=file_id))
+            self._queue(UPDATED_DOCUMENT if known else NEW_DOCUMENT,
+                        assembly, item, filename)
             self.db.commit()
 
         if known:
             self.summary.updated_documents += 1
         else:
             self.summary.new_documents += 1
+
+    def _queue(self, kind: str, assembly, item, filename: str | None = None):
+        if self.queue_changes:
+            self.db.add(PendingChange(
+                kind=kind, assembly=assembly.name, item=f"{item.number}. {item.title}",
+                folder_id=item.drive_folder_id, filename=filename))
 
     # ---- Drive folders -------------------------------------------------
 
@@ -199,6 +212,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true",
                         help="only report what is new; upload and record nothing")
+    parser.add_argument("--test-email", action="store_true",
+                        help="only send a test email to NOTIFY_TO")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--assemblies", type=positive_int, default=1, metavar="N",
                        help="how many of the newest assemblies to check (default: 1)")
@@ -206,6 +221,19 @@ def main() -> int:
     args = parser.parse_args()
 
     load_dotenv(HERE / ".env")
+    try:
+        mailer = Mailer.from_env()
+        if args.test_email:
+            if mailer is None:
+                raise RuntimeError("email is not configured in .env, see README.md")
+            mailer.send("Sednice Skupštine Grada – probna poruka",
+                        "Ovo je probna poruka. Obaveštenja o novim dokumentima rade.\n")
+            print(f"Test email sent to {mailer.to}")
+            return 0
+    except Exception as e:
+        print(f"Email failed: {e}", file=sys.stderr)
+        return 1
+
     username, password = os.environ.get("NAME"), os.environ.get("PASSWORD")
     if not username or not password:
         print("Set NAME and PASSWORD in .env, see README.md", file=sys.stderr)
@@ -230,7 +258,17 @@ def main() -> int:
                 summary = Syncer(
                     portal, db, drive,
                     os.environ.get("DRIVE_FOLDER_NAME") or "sednica",
+                    queue_changes=mailer is not None,
                 ).run(None if args.all else args.assemblies)
+                if mailer and not args.check:
+                    try:
+                        sent = send_pending(db, mailer)
+                        if sent:
+                            print(f"\nEmailed {sent} changes to {mailer.to}")
+                    except Exception as e:  # stays queued for the next run
+                        db.rollback()
+                        print(f"\n  ERROR sending email: {e}")
+                        summary.errors.append(f"email: {e}")
         except Exception as e:
             print(f"Sync failed: {e}", file=sys.stderr)
             return 1

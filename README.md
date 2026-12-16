@@ -46,6 +46,19 @@ To run it every day at 8:00, add this with `crontab -e`:
 
 The computer must be awake at that time.
 
+## Email notifications (optional)
+
+After a run that uploaded something, one email lists the changes. Add to `.env`:
+
+    SMTP_USER=sender@gmail.com
+    SMTP_APP_PASSWORD=the 16-letter app password
+    NOTIFY_TO=group@googlegroups.com
+
+Create the app password at https://myaccount.google.com/apppasswords (needs
+2-Step Verification). The sender must be allowed to post in the group. Try it with
+`.venv/bin/python sync.py --test-email`. If sending fails, the changes are
+included in the next email.
+
 ## Good to know
 
 - Failed downloads are listed as errors and retried on the next run.

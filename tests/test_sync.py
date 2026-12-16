@@ -4,7 +4,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from database import Document, open_db
+from database import Document, PendingChange, open_db
+from notify import send_pending
 from sync import Syncer
 
 
@@ -82,8 +83,9 @@ class SyncTest(unittest.TestCase):
         self.db = open_db("sqlite://")
         self.addCleanup(self.db.close)
 
-    def sync(self, check=False):
-        s = Syncer(self.portal, self.db, None if check else self.drive).run(3)
+    def sync(self, check=False, queue=False):
+        s = Syncer(self.portal, self.db, None if check else self.drive,
+                   queue_changes=queue).run(3)
         return s.new_items, s.new_documents, s.updated_documents, len(s.errors)
 
     def test_first_run_then_nothing_new(self):
@@ -135,6 +137,40 @@ class SyncTest(unittest.TestCase):
         self.portal.docs[10].append(self.portal.doc(102, "Annex"))
         self.assertEqual(self.sync(), (0, 1, 0, 0))
         self.assertIn("sednica/Session I/1. Budget/Annex.pdf", self.drive.paths())
+
+    def test_changes_are_emailed_once_and_kept_if_sending_fails(self):
+        class Mailer:
+            sent, broken = [], True
+
+            def send(self, subject, body):
+                if self.broken:
+                    raise OSError("down")
+                self.sent.append((subject, body))
+
+        mailer = Mailer()
+        self.sync(queue=True)
+        with self.assertRaises(OSError):
+            send_pending(self.db, mailer)
+        self.assertEqual(self.db.query(PendingChange).count(), 2)
+
+        mailer.broken = False
+        self.portal.docs[10] = [self.portal.doc(100, "Report", size=6)]
+        self.sync(queue=True)
+        self.assertEqual(send_pending(self.db, mailer), 3)
+        subject, body = mailer.sent[0]
+        self.assertIn("nove tačke: 1, novi dokumenti: 1, izmenjeni dokumenti: 1", subject)
+        self.assertIn("[NOVA TAČKA] 1. Budget", body)
+        self.assertIn("izmenjeno: Report.pdf", body)
+        print(subject, body, sep="\n")
+
+        self.sync(queue=True)
+        self.assertEqual(send_pending(self.db, mailer), 0)
+        self.assertEqual(len(mailer.sent), 1)
+
+    def test_nothing_is_queued_when_email_is_off_or_checking(self):
+        self.sync(check=True, queue=True)
+        self.sync()
+        self.assertEqual(self.db.query(PendingChange).count(), 0)
 
 
 if __name__ == "__main__":
