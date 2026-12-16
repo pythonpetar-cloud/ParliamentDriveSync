@@ -29,7 +29,9 @@ def item_folder_name(number: int, title: str) -> str:
 
 
 def fingerprint(doc: dict) -> str:
-    return f"{doc.get('modificationDate')}:{doc.get('versionSize')}"
+    # Not modificationDate or version: the portal changes both on every download.
+    return (f"{doc.get('filePath')}:{doc.get('majorVer')}.{doc.get('minorVer')}"
+            f":{doc.get('versionSize')}")
 
 
 class Syncer:

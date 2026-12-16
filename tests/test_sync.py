@@ -19,9 +19,11 @@ class FakePortal:
         return {"id": id, "naziv": title, "postojeDokumentiZaTacku": True}
 
     @staticmethod
-    def doc(id, name, modified=1):
+    def doc(id, name, modified=1, size=5):
         return {"id": id, "name": name, "format": "pdf",
-                "modificationDate": modified, "versionSize": 5}
+                "modificationDate": modified, "version": modified,
+                "filePath": f"{id}.pdf", "majorVer": 0, "minorVer": 1,
+                "versionSize": size}
 
     def list_assemblies(self, count):
         return [{"id": 1, "naziv": "Session I"}]
@@ -109,10 +111,15 @@ class SyncTest(unittest.TestCase):
 
     def test_new_and_changed_documents_in_known_item(self):
         self.sync()
-        self.portal.docs[10] = [self.portal.doc(100, "Report", modified=2),
+        self.portal.docs[10] = [self.portal.doc(100, "Report", size=6),
                                 self.portal.doc(102, "Annex")]
         self.assertEqual(self.sync(), (0, 1, 1, 0))
         self.assertEqual(len(self.drive.replaced), 1)
+        self.assertEqual(self.sync(), (0, 0, 0, 0))
+
+    def test_download_bumping_the_modified_date_is_not_a_change(self):
+        self.sync()
+        self.portal.docs[10] = [self.portal.doc(100, "Report", modified=2)]
         self.assertEqual(self.sync(), (0, 0, 0, 0))
 
     def test_failed_document_is_retried(self):
