@@ -46,6 +46,25 @@ To run it every day at 8:00, add this with `crontab -e`:
 
 The computer must be awake at that time.
 
+## Running on a server (optional)
+
+A small Linux VM can run the sync around the clock, so no computer has to stay on.
+
+1. Copy the project there and install it as in Setup, step 1 (create a new
+   `.venv` on the server, do not copy it).
+2. Run `sync.py` once on your own computer to sign in to Google, then copy
+   `.env`, `credentials.json`, `token.json` and `sync.db` to the server. They
+   contain passwords: run `chmod 600` on them and never commit them.
+3. Try `.venv/bin/python sync.py --check`, then add the cron line. For every
+   hour, start it with `0 * * * *`. Cron uses the server's time zone, often UTC.
+
+From then on, run the full sync only on the server. Each copy has its own
+`sync.db`, so syncing from two machines creates duplicate uploads and emails.
+`--check` is safe anywhere.
+
+Failed runs are not emailed; look in `sync.log`. If the Google sign-in expires,
+sign in again on your own computer and copy the new `token.json` over.
+
 ## Email notifications (optional)
 
 After a run that uploaded something, one email lists the changes. Add to `.env`:
