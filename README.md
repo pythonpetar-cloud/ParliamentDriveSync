@@ -64,6 +64,23 @@ From then on, run the full sync only on the server. Each copy has its own
 
 Failed runs are not emailed; look in `sync.log`. If the Google sign-in expires,
 sign in again on your own computer and copy the new `token.json` over.
+Google ends sign-ins after 7 days while the app is in Testing; set it to In
+production in the Google Cloud console (Audience) to avoid that.
+
+### Daily backup of sync.db
+
+`sync.db` is what stops the sync from uploading everything again, so keep a
+copy off the server. `backup.py` copies it to the Drive folder
+"ParliamentDriveSync backup", replacing yesterday's copy; Drive keeps older
+versions for about 30 days (right-click the file, Manage versions). Add a
+second cron line, at a minute when the sync isn't starting:
+
+```
+30 3 * * * cd $HOME/ParliamentDriveSync && .venv/bin/python backup.py >> backup.log 2>&1
+```
+
+To restore, stop cron, download the copy as `sync.db` into the project folder,
+`chmod 600` it, and start cron again.
 
 ## Email notifications (optional)
 

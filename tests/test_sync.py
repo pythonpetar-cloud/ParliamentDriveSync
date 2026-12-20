@@ -1,10 +1,14 @@
+import sqlite3
 import sys
+import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from database import Document, PendingChange, open_db
+from backup import backup
+from database import Document, PendingChange, Setting, open_db
 from notify import send_pending
 from sync import Syncer
 
@@ -171,6 +175,31 @@ class SyncTest(unittest.TestCase):
         self.sync(check=True, queue=True)
         self.sync()
         self.assertEqual(self.db.query(PendingChange).count(), 0)
+
+
+    def test_backup_creates_then_updates_and_recreates_if_deleted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sync.db"
+            db = open_db(f"sqlite:///{path}")
+            self.addCleanup(db.close)
+            Syncer(self.portal, db, self.drive).run(3)
+
+            counts, upload = [], self.drive.upload
+            def counting_upload(p, name, parent_id):
+                with closing(sqlite3.connect(p)) as copy:
+                    counts.append(copy.execute("select count(*) from documents").fetchone()[0])
+                return upload(p, name, parent_id)
+            self.drive.upload = counting_upload
+
+            self.assertEqual(backup(db, self.drive, path), "created")
+            self.assertEqual(counts, [1])  # the copy holds the real data
+            self.assertEqual(backup(db, self.drive, path), "updated")
+            self.assertEqual(len(self.drive.replaced), 1)
+
+            for key in ("backup_file_id", "backup_folder_id"):  # deleted on Drive
+                del self.drive.nodes[db.get(Setting, key).value]
+            self.assertEqual(backup(db, self.drive, path), "created")
+            self.assertIn("ParliamentDriveSync backup/sync.db", self.drive.paths())
 
 
 if __name__ == "__main__":
