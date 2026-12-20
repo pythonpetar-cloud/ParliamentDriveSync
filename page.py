@@ -1,10 +1,15 @@
-"""Build a static web page listing the synced agenda items and documents.
+"""Public web page listing the synced agenda items and documents.
 
-Usage: python site/build_site.py [path/to/sync.db]
+    python page.py [path/to/sync.db]           write site/public/index.html
+    python page.py --deploy [path/to/sync.db]  also publish it to Vercel
 
-Writes site/public/index.html. The page shows item titles, document names and
-when each document was first saved. It contains no Drive links or credentials.
+The page shows item titles, document names and when each document was first
+saved. It contains no Drive links or credentials. sync.py republishes it after
+a run when its content has changed, if VERCEL_* is set in .env.
 """
+import base64
+import hashlib
+import os
 import sqlite3
 import sys
 from datetime import datetime, timezone
@@ -12,9 +17,11 @@ from html import escape
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import requests
+
 HERE = Path(__file__).resolve().parent
-DEFAULT_DB = HERE.parent / "sync.db"
-OUT = HERE / "public" / "index.html"
+DEFAULT_DB = HERE / "sync.db"
+OUT = HERE / "site" / "public" / "index.html"
 LOCAL = ZoneInfo("Europe/Belgrade")
 REPO = "https://github.com/pythonpetar-cloud/ParliamentDriveSync"
 
@@ -45,7 +52,6 @@ def load(db_path: Path):
 def render(assemblies, last) -> str:
     total_items = sum(len(items) for _, items in assemblies)
     total_docs = sum(len(docs) for _, items in assemblies for _, _, docs in items)
-    built = datetime.now(LOCAL).strftime("%d.%m.%Y.")
 
     sections = []
     for name, items in assemblies:
@@ -127,7 +133,7 @@ footer a {{ color:var(--blue); }}
 <ol>
 <li>Program svakog sata proverava portal Skupštine Grada.</li>
 <li>Nove tačke i dokumente čuva na Google Drive-u, a grupa dobija kratak mejl.</li>
-<li>Ova stranica je presek tih podataka od {built}</li>
+<li>Ova stranica se sama osvežava kad stigne nešto novo.</li>
 </ol>
 <p style="margin:12px 0 0">Kod je javan: <a href="{REPO}">{REPO.removeprefix("https://")}</a></p>
 </div>
@@ -162,12 +168,76 @@ q.addEventListener('input', filter);
 """
 
 
+class Publisher:
+    """Publishes the page to an existing Vercel project through the REST API."""
+
+    def __init__(self, token: str, project_id: str, team_id: str):
+        self.token, self.project_id, self.team_id = token, project_id, team_id
+
+    @classmethod
+    def from_env(cls) -> "Publisher | None":
+        values = [os.environ.get(k) for k in
+                  ("VERCEL_TOKEN", "VERCEL_PROJECT_ID", "VERCEL_TEAM_ID")]
+        if not any(values):
+            return None
+        if not all(values):
+            raise RuntimeError("Set all of VERCEL_TOKEN, VERCEL_PROJECT_ID and "
+                               "VERCEL_TEAM_ID in .env, or none")
+        return cls(*values)
+
+    def deploy(self, html: str) -> str:
+        resp = requests.post(
+            "https://api.vercel.com/v13/deployments",
+            params={"teamId": self.team_id},
+            headers={"Authorization": f"Bearer {self.token}"},
+            json={
+                "name": "sednice-novi-sad",
+                "project": self.project_id,
+                "target": "production",
+                "files": [{"file": "index.html", "encoding": "base64",
+                           "data": base64.b64encode(html.encode()).decode()}],
+                "projectSettings": {"framework": None},
+            },
+            timeout=60,
+        )
+        if not resp.ok:
+            raise RuntimeError(f"Vercel answered {resp.status_code}: {resp.text[:300]}")
+        return resp.json().get("url", "")
+
+
+def publish_if_changed(db, publisher, db_path: Path = DEFAULT_DB) -> bool:
+    """Deploy only when the page differs from the last one deployed.
+
+    The fingerprint is stored after a successful deploy, so a failed one is
+    retried on the next run.
+    """
+    from database import Setting
+
+    html = render(*load(db_path))
+    digest = hashlib.sha256(html.encode()).hexdigest()
+    last = db.get(Setting, "page_sha256")
+    if last and last.value == digest:
+        return False
+    publisher.deploy(html)
+    db.merge(Setting(key="page_sha256", value=digest))
+    db.commit()
+    return True
+
+
 def main():
-    db_path = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_DB
-    assemblies, last = load(db_path)
+    args = [a for a in sys.argv[1:] if a != "--deploy"]
+    db_path = Path(args[0]) if args else DEFAULT_DB
+    html = render(*load(db_path))
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(render(assemblies, last), encoding="utf-8")
+    OUT.write_text(html, encoding="utf-8")
     print(f"Wrote {OUT}")
+    if "--deploy" in sys.argv:
+        from dotenv import load_dotenv
+        load_dotenv(HERE / ".env")
+        publisher = Publisher.from_env()
+        if publisher is None:
+            sys.exit("Set VERCEL_TOKEN, VERCEL_PROJECT_ID and VERCEL_TEAM_ID in .env")
+        print(f"Deployed https://{publisher.deploy(html)}")
 
 
 if __name__ == "__main__":

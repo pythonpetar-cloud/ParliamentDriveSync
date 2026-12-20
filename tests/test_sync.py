@@ -173,5 +173,38 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.db.query(PendingChange).count(), 0)
 
 
+    def test_page_is_published_only_when_it_changes(self):
+        import tempfile
+        from page import publish_if_changed
+
+        class Publisher:
+            pages, broken = [], False
+
+            def deploy(self, html):
+                if self.broken:
+                    raise OSError("down")
+                self.pages.append(html)
+                return "example.vercel.app"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sync.db"
+            self.db = open_db(f"sqlite:///{path}")
+            publisher = Publisher()
+            self.sync()
+            self.assertTrue(publish_if_changed(self.db, publisher, path))
+            self.assertIn("Report.pdf", publisher.pages[0])
+            self.assertFalse(publish_if_changed(self.db, publisher, path))
+
+            self.portal.docs[10].append(self.portal.doc(101, "Annex & co"))
+            self.sync()
+            publisher.broken = True
+            with self.assertRaises(OSError):
+                publish_if_changed(self.db, publisher, path)
+            publisher.broken = False
+            self.assertTrue(publish_if_changed(self.db, publisher, path))
+            self.assertIn("Annex &amp; co.pdf", publisher.pages[-1])
+            self.assertEqual(len(publisher.pages), 2)
+            self.db.close()
+
 if __name__ == "__main__":
     unittest.main()

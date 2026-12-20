@@ -78,6 +78,20 @@ Create the app password at https://myaccount.google.com/apppasswords (needs
 `.venv/bin/python sync.py --test-email`. If sending fails, the changes are
 included in the next email.
 
+## Web page (optional)
+
+`page.py` builds a public page listing the agenda items and document names (no
+Drive links). With these in `.env`, each sync republishes it to an existing
+Vercel project when its content has changed:
+
+    VERCEL_TOKEN=a token from https://vercel.com/account/settings/tokens
+    VERCEL_PROJECT_ID=prj_...   (from .vercel/project.json after `vercel link`)
+    VERCEL_TEAM_ID=team_...
+
+Build it locally with `.venv/bin/python page.py`, or publish it by hand with
+`.venv/bin/python page.py --deploy`. If publishing fails, the next sync tries
+again.
+
 ## Good to know
 
 - Failed downloads are listed as errors and retried on the next run.
