@@ -13,7 +13,6 @@ from dotenv import load_dotenv
 from api_scraper import ParliamentApi, sanitize_filename
 from database import AgendaItem, Assembly, Document, PendingChange, Setting, open_db
 from notify import NEW_DOCUMENT, NEW_ITEM, UPDATED_DOCUMENT, Mailer, send_pending
-from page import Publisher, publish_if_changed
 
 HERE = Path(__file__).resolve().parent
 
@@ -235,12 +234,6 @@ def main() -> int:
         print(f"Email failed: {e}", file=sys.stderr)
         return 1
 
-    try:
-        publisher = Publisher.from_env()
-    except RuntimeError as e:
-        print(e, file=sys.stderr)
-        return 1
-
     username, password = os.environ.get("NAME"), os.environ.get("PASSWORD")
     if not username or not password:
         print("Set NAME and PASSWORD in .env, see README.md", file=sys.stderr)
@@ -276,14 +269,6 @@ def main() -> int:
                         db.rollback()
                         print(f"\n  ERROR sending email: {e}")
                         summary.errors.append(f"email: {e}")
-                if publisher and not args.check:
-                    try:
-                        if publish_if_changed(db, publisher):
-                            print("\nPublished the web page to Vercel")
-                    except Exception as e:  # retried on the next run
-                        db.rollback()
-                        print(f"\n  ERROR publishing the web page: {e}")
-                        summary.errors.append(f"page: {e}")
         except Exception as e:
             print(f"Sync failed: {e}", file=sys.stderr)
             return 1
